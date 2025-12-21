@@ -23,8 +23,8 @@ static uint32_t key_repeat_time = 0;
 static uint8_t key_repeating = 0;
 static uint32_t system_tick = 0;
 
-uint16_t bg_color = VGA_BLUE;      // Default background color (16-bit RGB565)
-uint16_t fg_color = VGA_WHITE;     // Default foreground color (16-bit RGB565)
+uint16_t bg_color = VGA_BLUE;      // Default background color (16bit RGB565)
+uint16_t fg_color = VGA_WHITE;     // Default foreground color (16bit RGB565)
 bool isUnlocked = false;
 // Simple timer increment function - call this from your timer interrupt
 static inline void outb(uint16_t port, uint8_t val) {
