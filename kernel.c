@@ -3,8 +3,7 @@
 #include "disk.h"
 #include "string.h"
 #include "graphics.h"
-#include <stdbool.h>
-#include "acpi.h"
+
 #define VIDEO_MEMORY ((volatile char*)0xb8000)
 #define VGA_MEMORY ((volatile uint8_t*)0xA0000)
 #define MAX_ROWS 25
@@ -12,12 +11,8 @@
 #define MAX_VAR_NAME 32
 #define MAX_VAR_VALUE 128
 #define MAX_VARIABLES 32
-#define KEY_REPEAT_DELAY 140000   // Initial delay in ticks (adjust based on your timer frequency)
-#define KEY_REPEAT_RATE 15000     // Repeat rate in ticks
-
-static int is_File_clicked = 0;
-static int is_NewFile_clicked = 0;
-static int ui_drawn = 0; // Flag to track if UI has been drawn
+#define KEY_REPEAT_DELAY 1400000    // Initial delay in ticks (adjust based on your timer frequency)
+#define KEY_REPEAT_RATE 150000     // Repeat rate in ticks
 static int ctrl_pressed = 0;
 // Add these variables at the top of your file with other globals
 static uint8_t last_key_pressed = 0;
@@ -25,160 +20,11 @@ static uint32_t key_press_time = 0;
 static uint32_t key_repeat_time = 0;
 static uint8_t key_repeating = 0;
 static uint32_t system_tick = 0;
-
 int bg_color = 1; // Default background color
 int fg_color = 31; // Default background color
-bool isUnlocked = false;
 // Simple timer increment function - call this from your timer interrupt
-static inline void outb(uint16_t port, uint8_t val) {
-    __asm__ volatile ( "outb %0, %1"
-                       :
-                       : "a"(val), "Nd"(port) );
-}
-static inline uint8_t inb(uint16_t port) {
-    uint8_t ret;
-    __asm__ volatile ("inb %1, %0" : "=a"(ret) : "Nd"(port));
-    return ret;
-}
 void increment_system_tick() {
     system_tick++;
-}
-void mouse_wait(uint8_t type) {
-    uint32_t timeout = 100000;
-    if (type == 0) { // Data
-        while (timeout-- && !(inb(0x64) & 1));
-    } else { // Signal
-        while (timeout-- && (inb(0x64) & 2));
-    }
-}
-int8_t mouse_cycle = 0;
-uint8_t mouse_bytes[3];
-int mouse_x = 50, mouse_y = 50;
-
-static int mouse_sensitivity = 1; // Adjust this value (1-5) to control speed
-static int prev_mouse_x = -1, prev_mouse_y = -1; // Previous mouse position
-static const int arrow_cursor_bitfordelete[12][12] = {
-{1,0,0,0,0,0,0,0,0,0,0,0},
-{1,1,0,0,0,0,0,0,0,0,0,0},
-{1,2,1,0,0,0,0,0,0,0,0,0},
-{1,2,2,1,0,0,0,0,0,0,0,0},
-{1,2,2,2,1,0,0,0,0,0,0,0},
-{1,2,2,2,2,1,0,0,0,0,0,0},
-{1,2,2,2,2,2,1,0,0,0,0,0},
-{1,2,2,2,2,2,2,1,0,0,0,0},
-{1,2,2,2,2,1,1,1,0,0,0,0},
-{1,2,2,1,2,1,0,0,0,0,0,0},
-{1,2,1,0,1,2,1,0,0,0,0,0},
-{1,1,0,0,0,1,1,0,0,0,0,0}
-};
-void clear_mouse_cursor(int x, int y) {
-    for (int row = 0; row < 16; row++) {
-        for (int col = 0; col < 16; col++) {
-            int pixel_value = arrow_cursor_bitfordelete[row][col];
-            if (pixel_value != 0) { // Only clear non-transparent pixels
-                int pixel_x = x + col;
-                int pixel_y = y + row;
-                
-                // Determine what should be at this pixel
-                int correct_color = bg_color;
-                
-                // Check if in cyan bar area
-                if (pixel_y >= 0 && pixel_y < 20) {
-                    correct_color = VGA_CYAN;
-                }
-                
-                if (pixel_y >=2 && pixel_y < 18 && pixel_x >=10 && pixel_x < 60) {
-                    correct_color = VGA_LIGHT_GREY;
-                }
-                if (is_File_clicked ==1&& pixel_y >= 20&& pixel_y <80&& pixel_x >= 10 && pixel_x < 110 ){
-                    correct_color = VGA_LIGHT_GREY;
-                }
-                if (is_NewFile_clicked==1&& pixel_y >= 50&& pixel_y <90&& pixel_x >= 130 && pixel_x < 200 ) {
-                    correct_color = VGA_LIGHT_GREY;
-                    if (is_NewFile_clicked==1&& pixel_y >= 60&& pixel_y <80&& pixel_x >= 137 && pixel_x < 197){
-                        correct_color = 31;
-                    }
-                }
-                if(pixel_x >= 270 && pixel_x < 320 && pixel_y >= 2 && pixel_y < 18){
-                    correct_color = VGA_LIGHT_GREY;
-                }
-                set_pixel(pixel_x, pixel_y, correct_color);
-            }
-        }
-    }
-}
-static int left_mouse_pressed = 0;
-static int right_mouse_pressed = 0;
-static int middle_mouse_pressed = 0;
-
-void mouse_handler() {
-    // Only handle mouse if there's actually mouse data available
-    if (!(inb(0x64) & 0x01)) return; // No data available
-    
-    uint8_t status = inb(0x64);
-    if (!(status & 0x20)) return; // Not mouse data
-    
-    uint8_t data = inb(0x60);
-    mouse_bytes[mouse_cycle++] = data;
-
-    if (mouse_cycle == 3) {
-        mouse_cycle = 0;
-
-        // Extract button states from first byte
-        uint8_t buttons = mouse_bytes[0];
-        int new_left_pressed = (buttons & 0x01) ? 1 : 0;
-        int new_right_pressed = (buttons & 0x02) ? 1 : 0;
-        int new_middle_pressed = (buttons & 0x04) ? 1 : 0;
-
-        // Update button states
-        left_mouse_pressed = new_left_pressed;
-        right_mouse_pressed = new_right_pressed;
-        middle_mouse_pressed = new_middle_pressed;
-
-        // Handle mouse movement (your existing code)
-        int dx = (int8_t)mouse_bytes[1];
-        int dy = (int8_t)mouse_bytes[2];
-
-        // Reduce sensitivity by dividing the delta values
-        dx /= mouse_sensitivity;
-        dy /= mouse_sensitivity;
-        prev_mouse_x = mouse_x;
-        prev_mouse_y = mouse_y;
-        mouse_x += dx;
-        mouse_y -= dy; // Y is inverted
-
-        // Boundary checking
-        if (mouse_x < 0) mouse_x = 0;
-        if (mouse_y < 0) mouse_y = 0;
-        if (mouse_x > SCREEN_WIDTH-8) mouse_x = SCREEN_WIDTH-8;
-        if (mouse_y > SCREEN_HEIGHT-8) mouse_y = SCREEN_HEIGHT-8;
-        
-        clear_mouse_cursor(prev_mouse_x, prev_mouse_y);
-        draw_cursor(mouse_x, mouse_y);
-    }
-}
-void mouse_write(uint8_t value) {
-    mouse_wait(1);
-    outb(0x64, 0xD4);
-    mouse_wait(1);
-    outb(0x60, value);
-}
-
-uint8_t mouse_read() {
-    mouse_wait(0);
-    return inb(0x60);
-}
-
-void init_mouse() {
-    outb(0x64, 0xA8); // enable auxiliary device
-    outb(0x64, 0x20); // get compaq status byte
-    uint8_t status = inb(0x60) | 2;
-    outb(0x64, 0x60);
-    outb(0x60, status);
-    mouse_write(0xF6); // default settings
-    mouse_read();      // ack
-    mouse_write(0xF4); // enable streaming
-    mouse_read();      // ack
 }
 
 typedef struct {
@@ -770,6 +616,11 @@ void puts(const char* str) {
     while (*str) putchar(*str++);
 }
 
+static inline uint8_t inb(uint16_t port) {
+    uint8_t ret;
+    __asm__ volatile ("inb %1, %0" : "=a"(ret) : "Nd"(port));
+    return ret;
+}
 
 void wait_key_release() {
     while (inb(0x60) & 0x80);
@@ -828,9 +679,10 @@ char get_key() {
     uint8_t scancode;
     static uint8_t key_released = 1;  // Track if key was released
 
-    // Check if input is available
-    if (!(inb(0x64) & 1)) {
-        scancode = inb(0x80);
+    // Check for keyboard input
+    if (inb(0x64) & 1) {  // Check if keyboard data is available
+        scancode = inb(0x60);
+        
         // Handle shift key press/release
         if (scancode == 0x2A || scancode == 0x36) {
             shift_pressed = 1;
@@ -874,68 +726,30 @@ char get_key() {
                 return convert_scancode_to_char(scancode);
             }
         }
-        return 0;
-    }
-
-    // Check if this is mouse data (bit 5 of status register)
-    uint8_t status = inb(0x64);
-    if (status & 0x20) {
-        // This is mouse data, don't process as keyboard
-        return 0;
-    }
-
-    // This is keyboard data
-    scancode = inb(0x60);
-    
-    // Handle shift key press/release
-    if (scancode == 0x2A || scancode == 0x36) {
-        shift_pressed = 1;
-        return 0;  // Don't repeat modifier keys
-    }
-    if (scancode == 0xAA || scancode == 0xB6) {
-        shift_pressed = 0;
-        return 0;
     }
     
-    // Handle ctrl key press/release  
-    if (scancode == 0x1D) {  // Left Ctrl
-        ctrl_pressed = 1;
-        return 0;
-    }
-    if (scancode == 0x9D) {  // Left Ctrl release
-        ctrl_pressed = 0;
-        return 0;
-    }
-    
-    // Key release (scancode has high bit set)
-    if (scancode & 0x80) {
-        uint8_t released_key = scancode & 0x7F;
-        if (released_key == last_key_pressed) {
-            key_released = 1;
-            key_repeating = 0;
-            last_key_pressed = 0;
-        }
-        return 0;
-    }
-    
-    // Key press
-    if (!(scancode & 0x80)) {
-        // New key pressed
-        if (scancode != last_key_pressed || key_released) {
-            last_key_pressed = scancode;
-            key_press_time = system_tick;
-            key_repeat_time = 0;
-            key_repeating = 0;
-            key_released = 0;
-            
-            // Return the character for initial press
-            return convert_scancode_to_char(scancode);
+    // Handle key repeat for held keys
+    if (last_key_pressed && !key_released) {
+        uint32_t current_time = system_tick;
+        
+        if (!key_repeating) {
+            // Check if initial delay has passed
+            if (current_time - key_press_time >= KEY_REPEAT_DELAY) {
+                key_repeating = 1;
+                key_repeat_time = current_time;
+                return convert_scancode_to_char(last_key_pressed);
+            }
+        } else {
+            // Check if repeat interval has passed
+            if (current_time - key_repeat_time >= KEY_REPEAT_RATE) {
+                key_repeat_time = current_time;
+                return convert_scancode_to_char(last_key_pressed);
+            }
         }
     }
     
     return 0;  // No key event
 }
-
 
 void render_text_at(int row, int col, const char* text) {
     int pos = row * MAX_COLS + col;
@@ -976,8 +790,9 @@ void text_editor(const char* fname) {
                 buffer[buf_len] = '\0';
                 int result = write_file(fname, buffer, buf_len);
                 if (result >= 0) {
-                    ui_drawn = 0;
+                    clear_graphics(VGA_GREEN);
                     draw_string(10, 10, "File saved successfully!", fg_color);
+                    get_key();
                 }
                 break;
             }
@@ -1051,13 +866,38 @@ void text_editor(const char* fname) {
             }
             else if (c == '\b') {
                 if (cursor_pos > 0) {
-                    // Regular backspace: delete one character
+                    if (ctrl_pressed) {
+                        // Ctrl+Backspace: delete until space, newline, or beginning
+                        int original_pos = cursor_pos;
+                        
+                        // If current character before cursor is a space, delete it first
+                        if (buffer[cursor_pos - 1] == ' ') {
+                            cursor_pos--;
+                        }
+                        
+                        // Then move backwards until we find a space, newline, or reach the beginning
+                        while (cursor_pos > 0 && buffer[cursor_pos - 1] != ' ' && buffer[cursor_pos - 1] != '\n') {
+                            cursor_pos--;
+                        }
+                        
+                        // Remove the deleted characters from buffer
+                        int chars_deleted = original_pos - cursor_pos;
+                        for (int i = cursor_pos; i < buf_len - chars_deleted; i++) {
+                            buffer[i] = buffer[i + chars_deleted];
+                        }
+                        for (int i = buf_len - chars_deleted; i < buf_len; i++) {
+                            buf_len--;
+                            buffer[i] = '\0';  // Clear the end of the buffer
+                        }
+                    } else {
+                        // Regular backspace: delete one character
                         for (int i = cursor_pos - 1; i < buf_len - 1; i++) {
                             buffer[i] = buffer[i + 1];
                         }
                         buf_len--;
                         cursor_pos--;
                         buffer[buf_len] = '\0';
+                    }
                 }
             }
             else if (c >= 32 && c <= 126) {
@@ -1105,128 +945,157 @@ int x, y, width, height;
 int color;
 int brightcolor;
 int darkcolor;
-int did_powerOff_Button = 0;
-int did_powerOff_Anim_complete = 0;
+
 void kmain() {
     // Initialize graphics mode
     init_graphics();
     clear_graphics(bg_color);
-    init_mouse();
+    
     // Initialize filesystem
     
     
     // Draw shell prompt
-    draw_string(10, 10, "WASP OS", fg_color);
+    draw_string(10, 10, "Graphics OS Shell", fg_color);
+    draw_string(10, 30, "> ", fg_color);
+    
     char cmd[80] = { 0 };
     int cmd_pos = 0;
     int cursor_x = 26; // After "> "
     cursor_y = 30;  // Use the global cursor_y  // Use the global cursor_y
-    is_File_clicked = 0;
-    is_NewFile_clicked = 0;
-    did_powerOff_Button = 0;
-    did_powerOff_Anim_complete= 0;
+    
     init_filesystem();
     while (1) {
-        
         char c = get_key();
-        if (!ui_drawn) {
-            clear_graphics(bg_color);
-            draw_string(10, 30, "WASP OS", fg_color);
-            fill_rect(0, 0, 320, 20, VGA_CYAN);
-            fill_rect(270,2, 50, 16, VGA_LIGHT_GREY);
+        
+        if (c == '\n') {
+            fill_rect(cursor_x, cursor_y, 8, 8, bg_color); // Clear the prompt area
+            cmd[cmd_pos] = 0;
+            cursor_y += 16; // Move to next line
             
-            fill_rect(10, 2, 50, 16, VGA_LIGHT_GREY);
-            if (is_File_clicked) {
-                
-                fill_rect(10, 20, 100, 60, VGA_LIGHT_GREY);
-            } else {
-                // Clear file menu dropdown (redraw background)
-                fill_rect(10, 20, 100, 60, bg_color);
+            if (strncmp(cmd, "edit ", 5) == 0) {
+                char* fname = cmd + 5;
+                text_editor(fname);
+                clear_graphics(bg_color);
+                draw_string(10, 10, "Graphics OS Shell", fg_color);
+                cursor_y = 30;
             }
-            if (is_NewFile_clicked) {
-                
-                fill_rect(130, 50, 70, 40, VGA_LIGHT_GREY);
-                fill_rect(137, 60, 60, 20, 31);
-            } else {
-                // Clear file menu dropdown (redraw background)
-                fill_rect(130, 50, 100, 60, bg_color);
+            else if (strncmp(cmd, "bash ", 5) == 0) {
+                char* fname = cmd + 5;
+                execute_bash_file(fname);
+                cursor_y += 16;
             }
-            // Draw initial cursor
-            draw_cursor(mouse_x, mouse_y);
-            prev_mouse_x = mouse_x;
-            prev_mouse_y = mouse_y;
-            
-            ui_drawn = 1;
-        }
-        if (is_File_clicked) {
-                // Draw file menu dropdown
-                draw_string(15, 27, "New File", VGA_BLACK);
-                draw_string(15, 37, "Open File", VGA_BLACK);
-                draw_string(15, 47, "Save File", VGA_BLACK);
-                draw_string(15, 57, "Exit", VGA_BLACK);
+            else if (strcmp(cmd, "list") == 0) {
+                draw_string(10, cursor_y, "Files:", fg_color);
+                cursor_y += 16;
+                list_files();  // Now it can access global cursor_y  // Now it can access global cursor_y
             }
-            
-        draw_string(17, 5, "File", VGA_BLACK);
-        if (mouse_x >= 10 && mouse_x < 60 && mouse_y >= 2 && mouse_y < 18) {
-            
-                for (int i;i<10000000; i++){}
-            if (left_mouse_pressed == 1){
-                if (is_File_clicked == 0){
-                    is_File_clicked = 1;
-                    is_NewFile_clicked = 0;
+            else if (strncmp(cmd, "cat ", 4) == 0) {
+                char* fname = cmd + 4;
+                char buf[512];
+                int size = read_file(fname, buf, sizeof(buf));
+                if (size >= 0) {
+                    buf[size] = 0;
+                    draw_string(10, cursor_y, buf, fg_color);
+                    cursor_y += 16;
                 }
                 else {
-                    is_File_clicked =0;
-                    is_NewFile_clicked = 0;
+                    draw_string(10, cursor_y, "cat: file not found", fg_color);
+                    cursor_y += 16;
                 }
-                ui_drawn = 0;
             }
-        }
-        if (mouse_x >= 10 && mouse_x < 60 && mouse_y >= 13 && mouse_y < 30 && is_File_clicked == 1) {
-            
-                for (int i;i<10000000; i++){}
-            if (left_mouse_pressed == 1){
-                if (is_NewFile_clicked == 0){
-                    is_NewFile_clicked = 1;
+            else if (parse_rect_cmd(cmd, &x, &y, &width, &height, &color)) {
+                clear_graphics(bg_color);
+                
+                // Draw filled rectangle with parsed color
+                fill_rect(x, y, width, height, color);
+                
+                // Wait for key press
+                wait_key_release();
+                clear_graphics(bg_color);
+                draw_string(10, 10, "Graphics OS Shell", fg_color);
+                cursor_y = 30;
+            }
+            else if (parse_cube_cmd(cmd, &x, &y, &width, &height, &color, &darkcolor, &brightcolor)) {
+                clear_graphics(VGA_BLACK);
+    
+                // Calculate depth offset for 3D effect
+                int depth = width / 4;
+    
+                // Draw the front face (main rectangle)
+                fill_rect(x, y, width, height, color);
+    
+                // Draw the right face (darker color for shadow effect)
+                for (int i = 0; i < depth; i++) {
+                    fill_rect(x + width + i, y - i, 1, height, darkcolor);
+                }
+                fill_rect(x + width, y - depth, depth, height, darkcolor);
+    
+                // Draw the top face (brighter color for highlight effect)
+                for (int i = 0; i < depth; i++) {
+                    fill_rect(x + depth - i, y + i - depth, width, 1, brightcolor);
+                }
+    
+                // Wait for key press
+                
+    
+                // Reset key repeat state and wait for any key press
+                reset_key_repeat_state();
+                wait_for_key_press();
+    
+                clear_graphics(bg_color);
+                draw_string(10, 10, "Graphics OS Shell", fg_color);
+                cursor_y = 30;
+            }
+
+            else if (strcmp(cmd, "clear") == 0) {
+                clear_graphics(bg_color);
+                draw_string(10, 10, "Graphics OS Shell", fg_color);
+                cursor_y = 30;
+            }
+            else if (strncmp(cmd,"help", 4)== 0 || strncmp(cmd,"info", 4)== 0|| strncmp(cmd,"i", 4)== 0) {
+                draw_string(10, cursor_y, "Commands: \nedit(works but save doesnt), \nlist(doesnt work), \ncat file(doesntwork), \nrect xpos y pos width height color,\ncube xpos ypos width height \ncolor darkcolor brightcolor,\n clear", fg_color);
+                cursor_y += 65;
+            }
+            else if (parse_bg_cmd(cmd, &color))
+            {
+                bg_color = color; // Reset background color
+                clear_graphics(bg_color);
+                draw_string(10, 10, "Graphics OS Shell", fg_color);
+                cursor_y = 30; // Reset cursor position
+            }
+            else if (parse_fg_cmd(cmd, &color))
+            {
+                fg_color = color; // Reset background color
+                clear_graphics(bg_color);
+                draw_string(10, 10, "Graphics OS Shell", fg_color);
+                cursor_y = 30; // Reset cursor position
+            }
+            else {
+                // Check if command ends with .bash and execute as bash file
+                int cmd_len = strlen(cmd);
+                if (cmd_len > 5 && strcmp(cmd + cmd_len - 5, ".bash") == 0) {
+                    execute_bash_file(cmd);
+                    cursor_y += 16;
                 }
                 else {
-                    is_NewFile_clicked =0;
-                    cmd_pos = 0;
-                    cmd[cmd_pos] = '\0';
+                    draw_string(10, cursor_y, "Unknown command", fg_color);
+                    cursor_y += 16;
                 }
-                ui_drawn = 0;
             }
+            
+            if (cursor_y >= 180) {
+                clear_graphics(bg_color);
+                draw_string(10, 10, "Graphics OS Shell", fg_color);
+                cursor_y = 30;
+            }
+            
+            // Draw new prompt
+ 
+           draw_string(10, cursor_y, "> ", fg_color);
+            cursor_x = 26;
+            cmd_pos = 0;
         }
-        if (mouse_x >= 270 && mouse_x < 320 && mouse_y >= 2 && mouse_y < 18){
-            if (left_mouse_pressed == 1){
-                if (did_powerOff_Button == 0){
-                    did_powerOff_Button= 1;
-                }
-            }
-            fill_rect(238,19,74,10,VGA_LIGHT_GREY);
-            draw_string(240,20,"Power_off",0);
-        }
-        if (did_powerOff_Button){
-            clear_graphics(0);
-            fill_rect(80,50,160,100,6);
-            draw_string(124, 91,"WASP OS",0);
-            for (int x = 0; x<6400;x++){
-                for(int y = 0;y<4000;y++){
-                    set_pixel(0,0,0);
-                    if (y == 4000 && x == 6400){
-                        did_powerOff_Anim_complete = 1;
-                    }
-                }
-            }
-            os_shutdown();
-        }
-        if (is_NewFile_clicked == 1){
-            if (c >= 32 && c <= 126) {
-                if (cmd_pos < (int)sizeof(cmd) - 1) {
-                    cmd[cmd_pos++] = c;
-                }
-            }
-            else if (c == '\b') {
+        else if (c == '\b') {
     if (cmd_pos > 0) {
         // Check if Ctrl is pressed (you'll need to track Ctrl key state)
         // For now, assuming you have a ctrl_pressed variable similar to shift_pressed
@@ -1251,25 +1120,52 @@ void kmain() {
                     fill_rect(cursor_x, cursor_y, chars_deleted * 8, 8, bg_color);
                 } else {
                     // Regular backspace: delete one character
-                    
-                    
                     cmd_pos--;
                     fill_rect(cursor_x, cursor_y, 8, 8, bg_color);
                     cursor_x -= 8;
                     fill_rect(cursor_x, cursor_y, 8, 8, bg_color);
-                    }
                 }
-            
+            }
         }
-        
-                else if (c == '\n'){
-                    text_editor(cmd);
-                }
-            fill_rect(137, 60, 60, 20, 31);
-            draw_string(137, 60,cmd, VGA_BLACK);
+        else if (c >= 32 && c <= 126) {
+            if (cmd_pos < (int)sizeof(cmd) - 1) {
+                cmd[cmd_pos++] = c;
+                fill_rect(cursor_x, cursor_y, 8, 8, bg_color); // Clear previous character
+                draw_char(cursor_x, cursor_y, c, fg_color);
+                cursor_x += 8;
+            }
         }
-        mouse_handler();
-        
+        draw_char(cursor_x, cursor_y, '_', VGA_GREEN);
         increment_system_tick();
     }
 }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

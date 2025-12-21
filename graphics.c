@@ -2,6 +2,8 @@
 #include <stdint.h>
 
 #define VGA_MEMORY ((volatile uint8_t*)0xA0000)
+#define SCREEN_WIDTH 320
+#define SCREEN_HEIGHT 200
 
 static inline uint8_t inb(uint16_t port) {
     uint8_t ret;
@@ -12,37 +14,12 @@ static inline uint8_t inb(uint16_t port) {
 static inline void outb(uint16_t port, uint8_t val) {
     __asm__ volatile ("outb %0, %1" : : "a"(val), "Nd"(port));
 }
-static const int arrow_cursor[12][12] = {
-{1,0,0,0,0,0,0,0,0,0,0,0},
-{1,1,0,0,0,0,0,0,0,0,0,0},
-{1,2,1,0,0,0,0,0,0,0,0,0},
-{1,2,2,1,0,0,0,0,0,0,0,0},
-{1,2,2,2,1,0,0,0,0,0,0,0},
-{1,2,2,2,2,1,0,0,0,0,0,0},
-{1,2,2,2,2,2,1,0,0,0,0,0},
-{1,2,2,2,2,2,2,1,0,0,0,0},
-{1,2,2,2,2,1,1,1,0,0,0,0},
-{1,2,2,1,2,1,0,0,0,0,0,0},
-{1,2,1,0,1,2,1,0,0,0,0,0},
-{1,1,0,0,0,1,1,0,0,0,0,0}
-};
+
 void init_graphics() {
     switch_to_graphics();
     // Don't clear here, let caller decide
 }
-void draw_cursor(int x, int y){
-    for (int row = 0; row < 12; row++) {
-        for (int col = 0; col < 12; col++) {
-            int pixel_value = arrow_cursor[row][col];
-            if (pixel_value == 2) {
-                set_pixel(x + col, y + row, 31);
-            } else if (pixel_value == 1) {
-                set_pixel(x + col, y + row, 0);
-            }
-            // If pixel_value is 0, do nothing (transparent)
-        }
-    }
-}
+
 void switch_to_graphics() {
     // Set VGA mode 13h (320x200x8) using BIOS-style register setup
     outb(0x3C2, 0x63);  // Miscellaneous Output Register

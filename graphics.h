@@ -3,8 +3,6 @@
 
 #include <stdint.h>
 
-#define SCREEN_WIDTH 320
-#define SCREEN_HEIGHT 200
 #define VGA_BLACK 0
 #define VGA_BLUE 1
 #define VGA_GREEN 2
@@ -21,7 +19,7 @@
 #define VGA_LIGHT_MAGENTA 13
 #define VGA_YELLOW 14
 #define VGA_WHITE 31
-void draw_cursor(int x, int y);
+
 void init_graphics();
 void clear_graphics(uint8_t color);
 void draw_string(int x, int y, const char* str, uint8_t color);
