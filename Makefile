@@ -1,8 +1,8 @@
 CFLAGS=-m32 -ffreestanding -nostdlib -fno-pie -fno-stack-protector
 LDFLAGS=-m elf_i386 -T link.ld
 
-SOURCES=multiboot_header.asm kernel_entry.asm kernel.c disk.c string.c graphics.c
-OBJS=multiboot_header.o kernel_entry.o kernel.o disk.o string.o graphics.o
+SOURCES=multiboot_header.asm kernel_entry.asm kernel.c disk.c string.c graphics.c acpi.c
+OBJS=multiboot_header.o kernel_entry.o kernel.o disk.o string.o graphics.o acpi.o
 
 all: kernel.elf os.iso
 
@@ -24,6 +24,8 @@ disk.o: disk.c
 string.o: string.c
 	gcc $(CFLAGS) -c string.c -o string.o
 
+acpi.o: acpi.c
+	gcc $(CFLAGS) -c acpi.c -o acpi.o
 
 kernel.elf: $(OBJS) link.ld
 	ld $(LDFLAGS) $(OBJS) -o kernel.elf
@@ -38,12 +40,22 @@ clean:
 	rm -rf *.o *.elf isodir os.iso disk.img
 
 run:
-	@if [ ! -f disk.img ]; then \
-		echo "Creating disk.img..."; \
-		qemu-img create -f raw disk.img 10M; \
-	fi
-	qemu-system-x86_64 -cdrom os.iso -drive file=disk.img,format=raw,if=ide
+	qemu-system-x86_64 -cdrom os.iso -boot d -drive file=disk.img,format=raw
 
 
+disk.img:
+	@echo "Creating raw disk..."
+	qemu-img create -f raw disk.img 100M
 
+	@echo "Writing partition table..."
+	echo ',,b,*' | sfdisk disk.img
 
+	@echo "Mapping loop device..."
+	sudo losetup -fP disk.img
+
+	@echo "Formatting FAT32 partition..."
+	LOOP=$$(losetup -j disk.img | cut -d: -f1); \
+	sudo mkfs.vfat -F 32 "$$LOOP"p1; \
+	sudo losetup -d $$LOOP
+
+	@echo "Done."

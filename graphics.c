@@ -1,144 +1,230 @@
 #include "graphics.h"
 #include <stdint.h>
+#include <stddef.h>
+#include <sys/types.h>
 
-#define VGA_MEMORY ((volatile uint8_t*)0xA0000)
-#define SCREEN_WIDTH 320
-#define SCREEN_HEIGHT 200
+// Multiboot VBE structures
+typedef struct {
+    uint16_t mode;
+    uint16_t interface_seg;
+    uint16_t interface_off;
+    uint16_t interface_len;
+} vbe_control_t;
 
-static inline uint8_t inb(uint16_t port) {
-    uint8_t ret;
-    __asm__ volatile ("inb %1, %0" : "=a"(ret) : "Nd"(port));
-    return ret;
+typedef struct {
+    uint16_t mode_attributes;
+    uint8_t win_a_attributes;
+    uint8_t win_b_attributes;
+    uint16_t win_granularity;
+    uint16_t win_size;
+    uint16_t win_a_segment;
+    uint16_t win_b_segment;
+    uint32_t win_func_ptr;
+    uint16_t pitch;
+    uint16_t x_resolution;
+    uint16_t y_resolution;
+    uint8_t x_char_size;
+    uint8_t y_char_size;
+    uint8_t number_of_planes;
+    uint8_t bits_per_pixel;
+    uint8_t number_of_banks;
+    uint8_t memory_model;
+    uint8_t bank_size;
+    uint8_t number_of_image_pages;
+    uint8_t reserved0;
+    uint8_t red_mask_size;
+    uint8_t red_field_position;
+    uint8_t green_mask_size;
+    uint8_t green_field_position;
+    uint8_t blue_mask_size;
+    uint8_t blue_field_position;
+    uint8_t rsvd_mask_size;
+    uint8_t rsvd_field_position;
+    uint8_t direct_color_mode_info;
+    uint32_t phys_base_ptr;
+    uint32_t off_screen_mem_off;
+    uint16_t off_screen_mem_size;
+    uint8_t reserved1[206];
+} vbe_mode_info_t;
+
+typedef struct {
+    uint32_t flags;
+    uint32_t mem_lower;
+    uint32_t mem_upper;
+    uint32_t boot_device;
+    uint32_t cmdline;
+    uint32_t mods_count;
+    uint32_t mods_addr;
+    uint32_t syms[4];
+    uint32_t mmap_length;
+    uint32_t mmap_addr;
+    uint32_t drives_length;
+    uint32_t drives_addr;
+    uint32_t config_table;
+    uint32_t boot_loader_name;
+    uint32_t apm_table;
+    uint32_t vbe_control_info;
+    uint32_t vbe_mode_info;
+    uint16_t vbe_mode;
+    uint16_t vbe_interface_seg;
+    uint16_t vbe_interface_off;
+    uint16_t vbe_interface_len;
+    uint64_t framebuffer_addr;
+    uint32_t framebuffer_pitch;
+    uint32_t framebuffer_width;
+    uint32_t framebuffer_height;
+    uint8_t framebuffer_bpp;
+    uint8_t framebuffer_type;
+    uint8_t reserved[212];
+} multiboot_info_t;
+
+// Global framebuffer variables
+volatile uint8_t* vesa_framebuffer = NULL;
+uint32_t framebuffer_pitch = 0;
+volatile uint16_t* vga_text_buffer = (volatile uint16_t*)0xB8000;
+int graphics_mode_active = 0;  // 0 = text mode, 1 = graphics mode
+int framebuffer_use_bgr = 0;   // 1 if framebuffer uses BGR instead of RGB
+
+// Swap RGB565 to BGR565 if needed
+static uint16_t swap_rgb_bgr(uint16_t color) {
+    if (!framebuffer_use_bgr) return color;
+    
+    // Extract RGB565 components
+    uint16_t r = (color >> 11) & 0x1F;
+    uint16_t g = (color >> 5) & 0x3F;
+    uint16_t b = color & 0x1F;
+    
+    // Reassemble as BGR565
+    return (b << 11) | (g << 5) | r;
 }
 
-static inline void outb(uint16_t port, uint8_t val) {
-    __asm__ volatile ("outb %0, %1" : : "a"(val), "Nd"(port));
+// Convert RGB to RGB565 (16-bit)
+uint16_t rgb_to_rgb565(uint8_t r, uint8_t g, uint8_t b) {
+    uint16_t r565 = (r >> 3) & 0x1F;
+    uint16_t g565 = (g >> 2) & 0x3F;
+    uint16_t b565 = (b >> 3) & 0x1F;
+    return (r565 << 11) | (g565 << 5) | b565;
 }
 
-void init_graphics() {
-    switch_to_graphics();
-    // Don't clear here, let caller decide
-}
+// Multiboot 2 tag structures
+typedef struct {
+    uint32_t type;
+    uint32_t size;
+} multiboot_tag_t;
 
-void switch_to_graphics() {
-    // Set VGA mode 13h (320x200x8) using BIOS-style register setup
-    outb(0x3C2, 0x63);  // Miscellaneous Output Register
-    
-    // Unlock CRTC registers
-    outb(0x3D4, 0x03); outb(0x3D5, 0x80);
-    outb(0x3D4, 0x11); outb(0x3D5, 0x00);
-    
-    // Sequencer registers for mode 13h
-    outb(0x3C4, 0x01); outb(0x3C5, 0x01);
-    outb(0x3C4, 0x02); outb(0x3C5, 0x0F);
-    outb(0x3C4, 0x03); outb(0x3C5, 0x00);
-    outb(0x3C4, 0x04); outb(0x3C5, 0x0E);
-    
-    // Graphics registers
-    outb(0x3CE, 0x05); outb(0x3CF, 0x40);
-    outb(0x3CE, 0x06); outb(0x3CF, 0x05);
-    
-    // CRTC registers for 320x200
-    outb(0x3D4, 0x00); outb(0x3D5, 0x5F);
-    outb(0x3D4, 0x01); outb(0x3D5, 0x4F);
-    outb(0x3D4, 0x06); outb(0x3D5, 0xBF);
-    outb(0x3D4, 0x07); outb(0x3D5, 0x1F);
-    outb(0x3D4, 0x09); outb(0x3D5, 0x41);
-    outb(0x3D4, 0x12); outb(0x3D5, 0x8F);
-    outb(0x3D4, 0x15); outb(0x3D5, 0x96);
-    outb(0x3D4, 0x17); outb(0x3D5, 0xA3);
-}
+typedef struct {
+    uint32_t type;
+    uint32_t size;
+    uint64_t framebuffer_addr;
+    uint32_t framebuffer_pitch;
+    uint32_t framebuffer_width;
+    uint32_t framebuffer_height;
+    uint8_t framebuffer_bpp;
+    uint8_t framebuffer_type;
+    uint8_t color_info[0];
+} multiboot_tag_framebuffer_t;
 
-void switch_to_text() {
-    // Reset to standard VGA text mode 3
-    outb(0x3C2, 0x67);  // Miscellaneous Output Register
-    
-    // Sequencer registers
-    outb(0x3C4, 0x00); outb(0x3C5, 0x01);  // Reset
-    outb(0x3C4, 0x01); outb(0x3C5, 0x00);  // Clocking mode
-    outb(0x3C4, 0x02); outb(0x3C5, 0x03);  // Map mask
-    outb(0x3C4, 0x03); outb(0x3C5, 0x00);  // Character map select
-    outb(0x3C4, 0x04); outb(0x3C5, 0x02);  // Memory mode
-    outb(0x3C4, 0x00); outb(0x3C5, 0x03);  // End reset
-    
-    // CRTC registers (unlock first)
-    outb(0x3D4, 0x03); outb(0x3D5, 0x80);
-    outb(0x3D4, 0x11); outb(0x3D5, 0x00);
-    
-    // Text mode CRTC values
-    outb(0x3D4, 0x00); outb(0x3D5, 0x5F);
-    outb(0x3D4, 0x01); outb(0x3D5, 0x4F);
-    outb(0x3D4, 0x02); outb(0x3D5, 0x50);
-    outb(0x3D4, 0x03); outb(0x3D5, 0x82);
-    outb(0x3D4, 0x04); outb(0x3D5, 0x55);
-    outb(0x3D4, 0x05); outb(0x3D5, 0x81);
-    outb(0x3D4, 0x06); outb(0x3D5, 0xBF);
-    outb(0x3D4, 0x07); outb(0x3D5, 0x1F);
-    outb(0x3D4, 0x08); outb(0x3D5, 0x00);
-    outb(0x3D4, 0x09); outb(0x3D5, 0x4F);
-    outb(0x3D4, 0x0A); outb(0x3D5, 0x0D);
-    outb(0x3D4, 0x0B); outb(0x3D5, 0x0E);
-    outb(0x3D4, 0x0C); outb(0x3D5, 0x00);
-    outb(0x3D4, 0x0D); outb(0x3D5, 0x00);
-    outb(0x3D4, 0x0E); outb(0x3D5, 0x00);
-    outb(0x3D4, 0x0F); outb(0x3D5, 0x00);
-    outb(0x3D4, 0x10); outb(0x3D5, 0x9C);
-    outb(0x3D4, 0x11); outb(0x3D5, 0x8E);
-    outb(0x3D4, 0x12); outb(0x3D5, 0x8F);
-    outb(0x3D4, 0x13); outb(0x3D5, 0x28);
-    outb(0x3D4, 0x14); outb(0x3D5, 0x1F);
-    outb(0x3D4, 0x15); outb(0x3D5, 0x96);
-    outb(0x3D4, 0x16); outb(0x3D5, 0xB9);
-    outb(0x3D4, 0x17); outb(0x3D5, 0xA3);
-    
-    // Graphics controller
-    outb(0x3CE, 0x00); outb(0x3CF, 0x00);
-    outb(0x3CE, 0x01); outb(0x3CF, 0x00);
-    outb(0x3CE, 0x02); outb(0x3CF, 0x00);
-    outb(0x3CE, 0x03); outb(0x3CF, 0x00);
-    outb(0x3CE, 0x04); outb(0x3CF, 0x00);
-    outb(0x3CE, 0x05); outb(0x3CF, 0x10);
-    outb(0x3CE, 0x06); outb(0x3CF, 0x0E);
-    outb(0x3CE, 0x07); outb(0x3CF, 0x00);
-    outb(0x3CE, 0x08); outb(0x3CF, 0xFF);
-    
-    // Attribute controller
-    inb(0x3DA);  // Reset flip-flop
-    for (int i = 0; i < 16; i++) {
-        outb(0x3C0, i);
-        outb(0x3C0, i);
+typedef struct {
+    uint32_t total_size;
+    uint32_t reserved;
+    uint8_t tags[0];
+} multiboot_info_mb2_t;
+
+// Parse Multiboot 2 info and extract framebuffer data
+void init_graphics(void* multiboot_info) {
+    if (!multiboot_info) {
+        graphics_mode_active = 0;
+        return;
     }
-    outb(0x3C0, 0x10); outb(0x3C0, 0x0C);
-    outb(0x3C0, 0x11); outb(0x3C0, 0x00);
-    outb(0x3C0, 0x12); outb(0x3C0, 0x0F);
-    outb(0x3C0, 0x13); outb(0x3C0, 0x08);
-    outb(0x3C0, 0x14); outb(0x3C0, 0x00);
-    outb(0x3C0, 0x20);  // Enable video
+    
+    multiboot_info_mb2_t* mb_info = (multiboot_info_mb2_t*)multiboot_info;
+    multiboot_tag_t* tag = (multiboot_tag_t*)&mb_info->tags[0];
+    
+    // Iterate through tags to find framebuffer tag (type 8)
+    while (tag->type != 0) {  // 0 = end tag
+        if (tag->type == 8) {  // Framebuffer tag
+            multiboot_tag_framebuffer_t* fb_tag = (multiboot_tag_framebuffer_t*)tag;
+            
+            vesa_framebuffer = (volatile uint8_t*)(uintptr_t)(fb_tag->framebuffer_addr);
+            framebuffer_pitch = fb_tag->framebuffer_pitch;
+            
+            // Validate framebuffer data
+            if (vesa_framebuffer != NULL && framebuffer_pitch > 0 && 
+                fb_tag->framebuffer_bpp > 0 && fb_tag->framebuffer_width > 0 && 
+                fb_tag->framebuffer_height > 0 && fb_tag->framebuffer_bpp == 16) {
+                
+                // Check framebuffer type and color format
+                // Type 1 = RGB framebuffer
+                if (fb_tag->framebuffer_type == 1) {
+                    // Could parse color info here if needed
+                    framebuffer_use_bgr = 0;  // Default to RGB
+                }
+                
+                graphics_mode_active = 1;
+                return;
+            }
+        }
+        
+        // Move to next tag (tags are 8-byte aligned)
+        tag = (multiboot_tag_t*)((uintptr_t)tag + ((tag->size + 7) & ~7));
+    }
+    
+    // No valid framebuffer tag found - use text mode
+    graphics_mode_active = 0;
+    vesa_framebuffer = NULL;
+    framebuffer_pitch = 0;
 }
 
-void set_pixel(int x, int y, uint8_t color) {
-    if (x >= 0 && x < SCREEN_WIDTH && y >= 0 && y < SCREEN_HEIGHT) {
-        VGA_MEMORY[y * SCREEN_WIDTH + x] = color;
+// Set a pixel at (x, y) with 16-bit color
+void set_pixel(int x, int y, uint16_t color) {
+    if (vesa_framebuffer == NULL || x < 0 || x >= SCREEN_WIDTH || y < 0 || y >= SCREEN_HEIGHT) {
+        return;
+    }
+    
+    volatile uint16_t* fb = (volatile uint16_t*)vesa_framebuffer;
+    uint32_t offset = y * (framebuffer_pitch / BYTES_PER_PIXEL) + x;
+    fb[offset] = swap_rgb_bgr(color);
+}
+
+// Get pixel color at (x, y)
+uint16_t get_pixel(int x, int y) {
+    if (vesa_framebuffer == NULL || x < 0 || x >= SCREEN_WIDTH || y < 0 || y >= SCREEN_HEIGHT) {
+        return 0;
+    }
+    
+    volatile uint16_t* fb = (volatile uint16_t*)vesa_framebuffer;
+    uint32_t offset = y * (framebuffer_pitch / BYTES_PER_PIXEL) + x;
+    return fb[offset];
+}
+
+// Clear entire screen with specified color
+void clear_graphics(uint16_t color) {
+    if (vesa_framebuffer == NULL || !graphics_mode_active) {
+        // If VESA not available, fall back to VGA text mode
+        return;
+    }
+    
+    // Fast fill using memset-like approach
+    volatile uint16_t* fb = (volatile uint16_t*)vesa_framebuffer;
+    uint32_t pixels_per_scanline = framebuffer_pitch / BYTES_PER_PIXEL;
+    uint32_t total_pixels = SCREEN_HEIGHT * pixels_per_scanline;
+    uint16_t final_color = swap_rgb_bgr(color);
+    
+    for (uint32_t i = 0; i < total_pixels; i++) {
+        fb[i] = final_color;
     }
 }
 
-uint8_t get_pixel(int x, int y) {
-    if (x >= 0 && x < SCREEN_WIDTH && y >= 0 && y < SCREEN_HEIGHT) {
-        return VGA_MEMORY[y * SCREEN_WIDTH + x];
-    }
-    return 0;
-}
-
-void clear_graphics(uint8_t color) {
-    for (int i = 0; i < SCREEN_WIDTH * SCREEN_HEIGHT; i++) {
-        VGA_MEMORY[i] = color;
-    }
-}
-
-void draw_line(int x1, int y1, int x2, int y2, uint8_t color) {
+// Draw a line using Bresenham's algorithm
+void draw_line(int x1, int y1, int x2, int y2, uint16_t color) {
     int dx = x2 - x1;
     int dy = y2 - y1;
     int steps = (dx > dy) ? (dx > -dx ? dx : -dx) : (dy > -dy ? dy : -dy);
+    
+    if (steps == 0) {
+        set_pixel(x1, y1, color);
+        return;
+    }
     
     float x_inc = (float)dx / steps;
     float y_inc = (float)dy / steps;
@@ -153,7 +239,8 @@ void draw_line(int x1, int y1, int x2, int y2, uint8_t color) {
     }
 }
 
-void draw_rect(int x, int y, int width, int height, uint8_t color) {
+// Draw rectangle outline
+void draw_rect(int x, int y, int width, int height, uint16_t color) {
     // Top and bottom lines
     for (int i = 0; i < width; i++) {
         set_pixel(x + i, y, color);
@@ -166,7 +253,8 @@ void draw_rect(int x, int y, int width, int height, uint8_t color) {
     }
 }
 
-void fill_rect(int x, int y, int width, int height, uint8_t color) {
+// Fill rectangle with color
+void fill_rect(int x, int y, int width, int height, uint16_t color) {
     for (int j = 0; j < height; j++) {
         for (int i = 0; i < width; i++) {
             set_pixel(x + i, y + j, color);
@@ -174,6 +262,7 @@ void fill_rect(int x, int y, int width, int height, uint8_t color) {
     }
 }
 
+// 8x8 font bitmap
 static const uint8_t font_8x8[95][8] = {
     // Space (32)
     {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00},
@@ -367,32 +456,60 @@ static const uint8_t font_8x8[95][8] = {
     {0x6E, 0x3B, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}
 };
 
-void draw_char(int x, int y, char c, uint8_t color) {
-     if (c < 32 || c > 126) return;
+// Draw single character
+void draw_char(int x, int y, char c, uint16_t color) {
+    if (c < 32 || c > 126) return;
     
     const uint8_t* glyph = font_8x8[c - 32];
     for (int row = 0; row < 8; row++) {
         uint8_t line = glyph[row];
         for (int col = 0; col < 8; col++) {
-            if (line & (0x01 << col)) {  // Scan from bit 0 to bit 7 instead
+            if (line & (0x01 << col)) {
                 set_pixel(x + col, y + row, color);
             }
         }
     }
 }
 
-void draw_string(int x, int y, const char* str, uint8_t color) {
-    int pos_x = x;
-    while (*str) {
-        if (*str == '\n') {
-            pos_x = x;
+// Draw string of characters
+void draw_string(int x, int y, const char* str, uint16_t color) {
+    int current_x = x;
+    for (int i = 0; str[i]; i++) {
+        if (str[i] == '\n') {
             y += 8;
+            current_x = x;
         } else {
-            draw_char(pos_x, y, *str, color);
-            pos_x += 8;
+            draw_char(current_x, y, str[i], color);
+            current_x += 8;
         }
-        str++;
     }
 }
 
-
+// Draw cursor
+void draw_cursor(int x, int y) {
+    static const int arrow_cursor[12][12] = {
+        {1,0,0,0,0,0,0,0,0,0,0,0},
+        {1,1,0,0,0,0,0,0,0,0,0,0},
+        {1,2,1,0,0,0,0,0,0,0,0,0},
+        {1,2,2,1,0,0,0,0,0,0,0,0},
+        {1,2,2,2,1,0,0,0,0,0,0,0},
+        {1,2,2,2,2,1,0,0,0,0,0,0},
+        {1,2,2,2,2,2,1,0,0,0,0,0},
+        {1,2,2,2,2,2,2,1,0,0,0,0},
+        {1,2,2,2,2,1,1,1,0,0,0,0},
+        {1,2,2,1,2,1,0,0,0,0,0,0},
+        {1,2,1,0,1,2,1,0,0,0,0,0},
+        {1,1,0,0,0,1,1,0,0,0,0,0}
+    };
+    
+    for (int row = 0; row < 12; row++) {
+        for (int col = 0; col < 12; col++) {
+            int pixel_value = arrow_cursor[row][col];
+            if (pixel_value == 2) {
+                set_pixel(x + col, y + row, VGA_WHITE);
+            } else if (pixel_value == 1) {
+                set_pixel(x + col, y + row, VGA_BLACK);
+            }
+        }
+    }
+}
