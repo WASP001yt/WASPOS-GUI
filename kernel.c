@@ -15,6 +15,7 @@
 #define KEY_REPEAT_DELAY 140000   // Initial delay in ticks (adjust based on your timer frequency)
 #define KEY_REPEAT_RATE 15000     // Repeat rate in ticks
 static int is_NewFile_clicked = 0;
+static int is_File_clicked = 0;
 static int ui_drawn = 0; // Flag to track if UI has been drawn
 static int ctrl_pressed = 0;
 static uint8_t last_key_pressed = 0;
@@ -23,8 +24,8 @@ static uint32_t key_repeat_time = 0;
 static uint8_t key_repeating = 0;
 static uint32_t system_tick = 0;
 
-uint16_t bg_color = VGA_BLUE;     // Default background color (16-bit RGB565)
-uint16_t fg_color = VGA_WHITE;    // Default foreground color (16-bit RGB565)
+uint16_t bg_color = VGA_BLUE;   // Default background color (16-bit RGB565)
+uint16_t fg_color = VGA_WHITE;  // Default foreground color (16-bit RGB565)
 bool isUnlocked = false;
 // Simple timer increment function - call this from your timer interrupt
 static inline void outb(uint16_t port, uint8_t val) {
