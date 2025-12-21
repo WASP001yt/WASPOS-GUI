@@ -17,7 +17,6 @@
 static int is_NewFile_clicked = 0;
 static int ui_drawn = 0; // Flag to track if UI has been drawn
 static int ctrl_pressed = 0;
-// Add these variables at the top of your file with other globals
 static uint8_t last_key_pressed = 0;
 static uint32_t key_press_time = 0;
 static uint32_t key_repeat_time = 0;
