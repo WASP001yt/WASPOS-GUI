@@ -25,10 +25,27 @@
 #define VGA_YELLOW 0xFFE0
 #define VGA_WHITE 0xFFFF
 
+typedef enum {
+	BUTTON_PRESET_TOOLBAR,
+	BUTTON_PRESET_MENU,
+	BUTTON_PRESET_ACTION
+} button_preset_t;
+
+typedef struct {
+	int x;
+	int y;
+	int width;
+	int height;
+	const char* label;
+	button_preset_t preset;
+} ui_button_t;
+
 // Global framebuffer pointer (set by init_graphics)
 extern volatile uint8_t* vesa_framebuffer;
 extern uint32_t framebuffer_pitch;
 extern int graphics_mode_active;
+extern uint32_t screen_width;
+extern uint32_t screen_height;
 
 // Function prototypes
 void init_graphics(void* multiboot_info);
@@ -41,7 +58,11 @@ void set_pixel(int x, int y, uint16_t color);
 void draw_line(int x1, int y1, int x2, int y2, uint16_t color);
 void draw_rect(int x, int y, int width, int height, uint16_t color);
 void fill_rect(int x, int y, int width, int height, uint16_t color);
+void draw_button(const ui_button_t* button);
+int button_contains(const ui_button_t* button, int x, int y);
 uint16_t get_pixel(int x, int y);
+uint32_t get_screen_width(void);
+uint32_t get_screen_height(void);
 
 #endif
 

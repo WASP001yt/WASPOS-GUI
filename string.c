@@ -152,6 +152,29 @@ char* strcpy(char* dest, const char* src) {
     return original_dest;
 }
 
+char* strncpy(char* dest, const char* src, size_t n) {
+    char* original_dest = dest;
+    size_t i = 0;
+    while (i < n && src[i]) {
+        dest[i] = src[i];
+        i++;
+    }
+    while (i < n) {
+        dest[i++] = '\0';
+    }
+    return original_dest;
+}
+
+char* strchr(const char* str, int character) {
+    unsigned char target = (unsigned char)character;
+    do {
+        if ((unsigned char)*str == target) {
+            return (char*)str;
+        }
+    } while (*str++);
+    return 0;
+}
+
 char* strstr(const char* haystack, const char* needle) {
     if (!*needle) return (char*)haystack;
     
@@ -180,6 +203,14 @@ int memcmp(const void* s1, const void* s2, size_t n) {
         }
     }
     return 0;
+}
+
+void* memset(void* dest, int value, size_t n) {
+    unsigned char* bytes = dest;
+    for (size_t i = 0; i < n; i++) {
+        bytes[i] = (unsigned char)value;
+    }
+    return dest;
 }
 
 void* memcpy(void* dest, const void* src, size_t n) {

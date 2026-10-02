@@ -81,6 +81,8 @@ typedef struct {
 // Global framebuffer variables
 volatile uint8_t* vesa_framebuffer = NULL;
 uint32_t framebuffer_pitch = 0;
+uint32_t screen_width = SCREEN_WIDTH;
+uint32_t screen_height = SCREEN_HEIGHT;
 volatile uint16_t* vga_text_buffer = (volatile uint16_t*)0xB8000;
 int graphics_mode_active = 0;  // 0 = text mode, 1 = graphics mode
 int framebuffer_use_bgr = 0;   // 1 if framebuffer uses BGR instead of RGB
@@ -147,6 +149,8 @@ void init_graphics(void* multiboot_info) {
             
             vesa_framebuffer = (volatile uint8_t*)(uintptr_t)(fb_tag->framebuffer_addr);
             framebuffer_pitch = fb_tag->framebuffer_pitch;
+            screen_width = fb_tag->framebuffer_width;
+            screen_height = fb_tag->framebuffer_height;
             
             // Validate framebuffer data
             if (vesa_framebuffer != NULL && framebuffer_pitch > 0 && 
@@ -173,11 +177,22 @@ void init_graphics(void* multiboot_info) {
     graphics_mode_active = 0;
     vesa_framebuffer = NULL;
     framebuffer_pitch = 0;
+    screen_width = SCREEN_WIDTH;
+    screen_height = SCREEN_HEIGHT;
+}
+
+uint32_t get_screen_width(void) {
+    return screen_width;
+}
+
+uint32_t get_screen_height(void) {
+    return screen_height;
 }
 
 // Set a pixel at (x, y) with 16-bit color
 void set_pixel(int x, int y, uint16_t color) {
-    if (vesa_framebuffer == NULL || x < 0 || x >= SCREEN_WIDTH || y < 0 || y >= SCREEN_HEIGHT) {
+    if (vesa_framebuffer == NULL || x < 0 || (uint32_t)x >= screen_width ||
+        y < 0 || (uint32_t)y >= screen_height) {
         return;
     }
     
@@ -188,7 +203,8 @@ void set_pixel(int x, int y, uint16_t color) {
 
 // Get pixel color at (x, y)
 uint16_t get_pixel(int x, int y) {
-    if (vesa_framebuffer == NULL || x < 0 || x >= SCREEN_WIDTH || y < 0 || y >= SCREEN_HEIGHT) {
+    if (vesa_framebuffer == NULL || x < 0 || (uint32_t)x >= screen_width ||
+        y < 0 || (uint32_t)y >= screen_height) {
         return 0;
     }
     
@@ -207,7 +223,7 @@ void clear_graphics(uint16_t color) {
     // Fast fill using memset-like approach
     volatile uint16_t* fb = (volatile uint16_t*)vesa_framebuffer;
     uint32_t pixels_per_scanline = framebuffer_pitch / BYTES_PER_PIXEL;
-    uint32_t total_pixels = SCREEN_HEIGHT * pixels_per_scanline;
+    uint32_t total_pixels = screen_height * pixels_per_scanline;
     uint16_t final_color = swap_rgb_bgr(color);
     
     for (uint32_t i = 0; i < total_pixels; i++) {
@@ -260,6 +276,43 @@ void fill_rect(int x, int y, int width, int height, uint16_t color) {
             set_pixel(x + i, y + j, color);
         }
     }
+}
+
+void draw_button(const ui_button_t* button) {
+    if (!button || button->width <= 0 || button->height <= 0) {
+        return;
+    }
+
+    uint16_t background = VGA_LIGHT_GREY;
+    uint16_t foreground = VGA_BLACK;
+    if (button->preset == BUTTON_PRESET_ACTION) {
+        background = VGA_DARK_GREY;
+        foreground = VGA_WHITE;
+    }
+    fill_rect(button->x, button->y, button->width, button->height, background);
+
+    if (!button->label) {
+        return;
+    }
+
+    int label_length = 0;
+    while (button->label[label_length]) {
+        label_length++;
+    }
+    int label_x = button->x + 5;
+    if (button->preset != BUTTON_PRESET_MENU) {
+        label_x = button->x + (button->width - label_length * 8) / 2;
+        if (label_x < button->x + 2) {
+            label_x = button->x + 2;
+        }
+    }
+    int label_y = button->y + (button->height - 8) / 2;
+    draw_string(label_x, label_y, button->label, foreground);
+}
+
+int button_contains(const ui_button_t* button, int x, int y) {
+    return button && x >= button->x && y >= button->y &&
+           x < button->x + button->width && y < button->y + button->height;
 }
 
 // 8x8 font bitmap

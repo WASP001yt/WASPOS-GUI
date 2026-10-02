@@ -17,6 +17,13 @@
 static int is_NewFile_clicked = 0;
 static int is_File_clicked = 0;
 static int ui_drawn = 0; // Flag to track if UI has been drawn
+static char new_file_name[80];
+static int new_file_name_pos;
+static const ui_button_t file_button = {10, 2, 50, 16, "File", BUTTON_PRESET_TOOLBAR};
+static ui_button_t power_button = {0, 2, 50, 16, "Power", BUTTON_PRESET_ACTION};
+static const ui_button_t new_file_button = {10, 20, 100, 15, "New File", BUTTON_PRESET_MENU};
+static const ui_button_t open_file_button = {10, 35, 100, 15, "Open File", BUTTON_PRESET_MENU};
+static const ui_button_t exit_button = {10, 50, 100, 15, "Exit", BUTTON_PRESET_MENU};
 static int ctrl_pressed = 0;
 static uint8_t last_key_pressed = 0;
 static uint32_t key_press_time = 0;
@@ -69,9 +76,34 @@ static const int arrow_cursor_bitfordelete[12][12] = {
 {1,2,1,0,1,2,1,0,0,0,0,0},
 {1,1,0,0,0,1,1,0,0,0,0,0}
 };
+
+#define FILE_NAME_FIELD_X 137
+#define FILE_NAME_FIELD_Y 60
+#define FILE_NAME_FIELD_WIDTH 156
+#define FILE_NAME_FIELD_HEIGHT 20
+
+static void draw_file_name_input(void) {
+    char visible_name[19];
+    int first = new_file_name_pos > 18 ? new_file_name_pos - 18 : 0;
+    int length = new_file_name_pos - first;
+
+    for (int i = 0; i < length; i++) {
+        visible_name[i] = new_file_name[first + i];
+    }
+    visible_name[length] = '\0';
+    fill_rect(FILE_NAME_FIELD_X, FILE_NAME_FIELD_Y,
+              FILE_NAME_FIELD_WIDTH, FILE_NAME_FIELD_HEIGHT, VGA_WHITE);
+    draw_string(FILE_NAME_FIELD_X + 4, FILE_NAME_FIELD_Y + 6, visible_name, VGA_BLACK);
+}
+
+static int cursor_overlaps_button(const ui_button_t* button, int x, int y) {
+    return x < button->x + button->width && x + 12 > button->x &&
+           y < button->y + button->height && y + 12 > button->y;
+}
+
 void clear_mouse_cursor(int x, int y) {
-    for (int row = 0; row < 16; row++) {
-        for (int col = 0; col < 16; col++) {
+    for (int row = 0; row < 12; row++) {
+        for (int col = 0; col < 12; col++) {
             int pixel_value = arrow_cursor_bitfordelete[row][col];
             if (pixel_value != 0) { // Only clear non-transparent pixels
                 int pixel_x = x + col;
@@ -91,18 +123,43 @@ void clear_mouse_cursor(int x, int y) {
                 if (is_File_clicked ==1&& pixel_y >= 20&& pixel_y <75&& pixel_x >= 10 && pixel_x < 110 ){
                     correct_color = VGA_LIGHT_GREY;
                 }
-                if (is_NewFile_clicked==1&& pixel_y >= 50&& pixel_y <90&& pixel_x >= 130 && pixel_x < 200 ) {
+                if (is_NewFile_clicked && pixel_y >= 50 && pixel_y < 100 && pixel_x >= 130 && pixel_x < 300) {
                     correct_color = VGA_LIGHT_GREY;
-                    if (is_NewFile_clicked==1&& pixel_y >= 60&& pixel_y <0&& pixel_x >= 137 && pixel_x < 197){
-                        correct_color = VGA_WHITE;
-                    }
                 }
-                if(pixel_x >= 270 && pixel_x < 320 && pixel_y >= 2 && pixel_y < 18){
-                    correct_color = VGA_LIGHT_GREY;
+                if (is_NewFile_clicked && pixel_y >= FILE_NAME_FIELD_Y &&
+                    pixel_y < FILE_NAME_FIELD_Y + FILE_NAME_FIELD_HEIGHT &&
+                    pixel_x >= FILE_NAME_FIELD_X &&
+                    pixel_x < FILE_NAME_FIELD_X + FILE_NAME_FIELD_WIDTH) {
+                    correct_color = VGA_WHITE;
+                }
+                if (button_contains(&power_button, pixel_x, pixel_y)) {
+                    correct_color = VGA_DARK_GREY;
                 }
                 set_pixel(pixel_x, pixel_y, correct_color);
             }
         }
+    }
+    if (cursor_overlaps_button(&file_button, x, y)) {
+        draw_button(&file_button);
+    }
+    if (cursor_overlaps_button(&power_button, x, y)) {
+        draw_button(&power_button);
+    }
+    if (is_File_clicked) {
+        if (cursor_overlaps_button(&new_file_button, x, y)) {
+            draw_button(&new_file_button);
+        }
+        if (cursor_overlaps_button(&open_file_button, x, y)) {
+            draw_button(&open_file_button);
+        }
+        if (cursor_overlaps_button(&exit_button, x, y)) {
+            draw_button(&exit_button);
+        }
+    }
+    if (is_NewFile_clicked && x < FILE_NAME_FIELD_X + FILE_NAME_FIELD_WIDTH &&
+        x + 12 > FILE_NAME_FIELD_X && y < FILE_NAME_FIELD_Y + FILE_NAME_FIELD_HEIGHT &&
+        y + 12 > FILE_NAME_FIELD_Y) {
+        draw_file_name_input();
     }
 }
 static int left_mouse_pressed = 0;
@@ -174,8 +231,8 @@ void mouse_handler() {
         // Boundary checking
         if (mouse_x < 0) mouse_x = 0;
         if (mouse_y < 0) mouse_y = 0;
-        if (mouse_x > SCREEN_WIDTH-8) mouse_x = SCREEN_WIDTH-8;
-        if (mouse_y > SCREEN_HEIGHT-8) mouse_y = SCREEN_HEIGHT-8;
+        if (mouse_x > (int)get_screen_width() - 8) mouse_x = (int)get_screen_width() - 8;
+        if (mouse_y > (int)get_screen_height() - 8) mouse_y = (int)get_screen_height() - 8;
         
         clear_mouse_cursor(prev_mouse_x, prev_mouse_y);
         draw_cursor(mouse_x, mouse_y);
@@ -343,17 +400,6 @@ int strlen(const char* str) {
     int len = 0;
     while (str[len]) len++;
     return len;
-}
-
-char* strncpy(char* dest, const char* src, int n) {
-    int i;
-    for (i = 0; i < n && src[i]; i++) {
-        dest[i] = src[i];
-    }
-    for (; i < n; i++) {
-        dest[i] = '\0';
-    }
-    return dest;
 }
 
 char* strcat(char* dest, const char* src) {
@@ -1205,6 +1251,10 @@ int did_powerOff_Anim_complete = 0;
 void kmain(void* multiboot_info) {
     // Initialize graphics mode with multiboot info for VESA
     init_graphics(multiboot_info);
+    power_button.x = (int)get_screen_width() - power_button.width - 10;
+    if (power_button.x < 0) {
+        power_button.x = 0;
+    }
     clear_graphics(bg_color);
     init_usb_keyboard();  // Initialize keyboard first (PS/2 controller setup)
     init_mouse();         // Then initialize mouse
@@ -1213,9 +1263,8 @@ void kmain(void* multiboot_info) {
     
     // Draw shell prompt
     draw_string(10, 10, "WASP OS", fg_color);
-    char cmd[80] = { 0 };
-    int cmd_pos = 0;
-    int cursor_x = 26; // After "> "
+    new_file_name[0] = '\0';
+    new_file_name_pos = 0;
     cursor_y = 30;  // Use the global cursor_y  // Use the global cursor_y
     is_File_clicked = 0;
     is_NewFile_clicked = 0;
@@ -1228,91 +1277,48 @@ void kmain(void* multiboot_info) {
         if (!ui_drawn) {
             clear_graphics(bg_color);
             draw_string(10, 30, "WASP OS", fg_color);
-            fill_rect(0, 0, 320, 20, VGA_CYAN);
-            fill_rect(270,2, 50, 16, VGA_LIGHT_GREY);
-            
-            fill_rect(10, 2, 50, 16, VGA_LIGHT_GREY);
+            fill_rect(0, 0, (int)get_screen_width(), 20, VGA_CYAN);
+            draw_button(&file_button);
+            draw_button(&power_button);
             if (is_File_clicked) {
-                
                 fill_rect(10, 20, 100, 55, VGA_LIGHT_GREY);
+                draw_button(&new_file_button);
+                draw_button(&open_file_button);
+                draw_button(&exit_button);
             } else {
-                // Clear file menu dropdown (redraw background)
                 fill_rect(10, 20, 100, 55, bg_color);
             }
             if (is_NewFile_clicked) {
-                
-                fill_rect(130, 50, 70, 50, VGA_LIGHT_GREY);
-                fill_rect(137, 60, 60, 20, 31);
+                fill_rect(130, 50, 170, 50, VGA_LIGHT_GREY);
+                draw_file_name_input();
             } else {
-                // Clear file menu dropdown (redraw background)
-                fill_rect(130, 50, 100, 60, bg_color);
+                fill_rect(130, 50, 170, 50, bg_color);
             }
-            // Draw initial cursor
             draw_cursor(mouse_x, mouse_y);
             prev_mouse_x = mouse_x;
             prev_mouse_y = mouse_y;
-            
             ui_drawn = 1;
         }
-        if (is_File_clicked) {
-                // Draw file menu dropdown
-                draw_string(15, 30, "New File", VGA_BLACK);
-                draw_string(15, 45, "Open File", VGA_BLACK);
-                draw_string(15, 60, "Exit", VGA_BLACK);
-            }
-        if (is_NewFile_clicked) {
-                fill_rect(137, 60, 60, 20, 31);
+
+        if (button_contains(&file_button, mouse_x, mouse_y) && left_mouse_released) {
+            prev_left_mouse = 0;
+            is_File_clicked = !is_File_clicked;
+            is_NewFile_clicked = 0;
+            ui_drawn = 0;
+            left_mouse_released = 0;
         }
-        draw_string(17, 5, "File", VGA_BLACK);
-        
-        // Ensure mouse cursor is always visible after UI updates
-        draw_cursor(mouse_x, mouse_y);
-        
-        if (mouse_x >= 10 && mouse_x < 60 && mouse_y >= 5 && mouse_y < 21) {
-            
-                for (int i;i<10000000; i++){}
-            if (left_mouse_released){
-                prev_left_mouse = 0;
-                if (is_File_clicked == 0){
-                    is_File_clicked = 1;
-                    is_NewFile_clicked = 0;
-                }
-                else {
-                    is_File_clicked =0;
-                    is_NewFile_clicked = 0;
-                }
-                ui_drawn = 0;
-                left_mouse_released = 0;  // Clear the flag after use
-            }
+        if (is_File_clicked && button_contains(&new_file_button, mouse_x, mouse_y) && left_mouse_released) {
+            prev_left_mouse = 0;
+            is_NewFile_clicked = !is_NewFile_clicked;
+            new_file_name_pos = 0;
+            new_file_name[0] = '\0';
+            ui_drawn = 0;
+            left_mouse_released = 0;
         }
-        if (mouse_x >= 10 && mouse_x < 60 && mouse_y >= 20 && mouse_y < 43 && is_File_clicked == 1) {
-            
-                for (int i;i<10000000; i++){}
-            if (left_mouse_released){
-                
-                prev_left_mouse = 0;
-                if (is_NewFile_clicked == 0){
-                    is_NewFile_clicked = 1;
-                }
-                else {
-                    is_NewFile_clicked =0;
-                    cmd_pos = 0;
-                    cmd[cmd_pos] = '\0';
-                }
-                ui_drawn = 0;
-                left_mouse_released = 0;  // Clear the flag after use
-            }
-        }
-        if (mouse_x >= 270 && mouse_x < 320 && mouse_y >= 2 && mouse_y < 18){
-            if (left_mouse_released){
-                prev_left_mouse = 0;
-                if (did_powerOff_Button == 0){
-                    did_powerOff_Button= 1;
-                    left_mouse_released = 0;  // Clear the flag after use
-                }
-            }
-            fill_rect(238,19,74,10,VGA_LIGHT_GREY);
-            draw_string(240,20,"Power_off",VGA_BLACK);
+        if (button_contains(&power_button, mouse_x, mouse_y) && left_mouse_released) {
+            prev_left_mouse = 0;
+            did_powerOff_Button = 1;
+            left_mouse_released = 0;
         }
         if (did_powerOff_Button){
             clear_graphics(VGA_BLACK);
@@ -1328,53 +1334,33 @@ void kmain(void* multiboot_info) {
             }
             os_shutdown();
         }
-        if (is_NewFile_clicked == 1){
-            if (c >= 32 && c <= 126) {
-                if (cmd_pos < (int)sizeof(cmd) - 1) {
-                    cmd[cmd_pos++] = c;
-                }
-            }
-            else if (c == '\b') {
-    if (cmd_pos > 0) {
-        // Check if Ctrl is pressed (you'll need to track Ctrl key state)
-        // For now, assuming you have a ctrl_pressed variable similar to shift_pressed
+        if (is_NewFile_clicked) {
+            int input_changed = 0;
+            if (c >= 32 && c <= 126 && new_file_name_pos < (int)sizeof(new_file_name) - 1) {
+                new_file_name[new_file_name_pos++] = c;
+                new_file_name[new_file_name_pos] = '\0';
+                input_changed = 1;
+            } else if (c == '\b' && new_file_name_pos > 0) {
                 if (ctrl_pressed) {
-                    fill_rect(cursor_x, cursor_y, 8, 8, bg_color); // Clear the prompt area
-                    // Ctrl+Backspace: delete until space or beginning
-                    int original_pos = cmd_pos;
-            
-                    // If current character before cursor is a space, delete it first
-                    if (cmd[cmd_pos - 1] == ' ') {
-                        cmd_pos--;
+                    if (new_file_name[new_file_name_pos - 1] == ' ') {
+                        new_file_name_pos--;
                     }
-            
-                    // Then move backwards until we find a space or reach the beginning
-                    while (cmd_pos > 0 && cmd[cmd_pos - 1] != ' ') {
-                        cmd_pos--;
+                    while (new_file_name_pos > 0 && new_file_name[new_file_name_pos - 1] != ' ') {
+                        new_file_name_pos--;
                     }
-            
-                    // Clear the deleted characters visually
-                    int chars_deleted = original_pos - cmd_pos;
-                    cursor_x -= chars_deleted * 8;
-                    fill_rect(cursor_x, cursor_y, chars_deleted * 8, 8, bg_color);
                 } else {
-                    // Regular backspace: delete one character
-                    
-                    
-                    cmd_pos--;
-                    fill_rect(cursor_x, cursor_y, 8, 8, bg_color);
-                    cursor_x -= 8;
-                    fill_rect(cursor_x, cursor_y, 8, 8, bg_color);
-                    }
+                    new_file_name_pos--;
                 }
-            
-        }
-        
-                else if (c == '\n'){
-                    text_editor(cmd);
-                }
-            fill_rect(137, 60, 60, 20, VGA_WHITE);
-            draw_string(137, 60,cmd, VGA_BLACK);
+                new_file_name[new_file_name_pos] = '\0';
+                input_changed = 1;
+            } else if (c == '\n' && new_file_name_pos > 0) {
+                text_editor(new_file_name);
+            }
+
+            if (input_changed) {
+                draw_file_name_input();
+                draw_cursor(mouse_x, mouse_y);
+            }
         }
         mouse_handler();
         

@@ -4,6 +4,7 @@ global start
 extern kmain
 
 start:
+    cli
     mov esp, 0x90000
     
     ; EAX contains Multiboot 2 magic (0x36d76289)

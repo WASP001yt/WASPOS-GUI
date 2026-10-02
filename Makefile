@@ -1,46 +1,72 @@
-CFLAGS=-m32 -ffreestanding -nostdlib -fno-pie -fno-stack-protector
-LDFLAGS=-m elf_i386 -T link.ld
+CC ?= gcc
+LD ?= ld
+NASM ?= nasm
+GRUB_MKRESCUE ?= grub-mkrescue
+QEMU ?= qemu-system-x86_64
 
-SOURCES=multiboot_header.asm kernel_entry.asm kernel.c disk.c string.c graphics.c acpi.c
-OBJS=multiboot_header.o kernel_entry.o kernel.o disk.o string.o graphics.o acpi.o
+CFLAGS ?= -m32 -mno-sse -mno-sse2 -mno-mmx -ffreestanding -nostdlib -fno-pie -fno-stack-protector
+CPPFLAGS += -Ithird_party/fatfs
+DEPFLAGS = -MMD -MP
+LDFLAGS ?= -m elf_i386 -T link.ld
+
+SOURCES=multiboot_header.asm kernel_entry.asm kernel.c disk.c diskio.c string.c graphics.c acpi.c third_party/fatfs/ff.c third_party/fatfs/ffunicode.c
+OBJS=multiboot_header.o kernel_entry.o kernel.o disk.o diskio.o string.o graphics.o acpi.o ff.o ffunicode.o
+C_OBJS=kernel.o disk.o diskio.o string.o graphics.o acpi.o ff.o ffunicode.o
+DEPS=$(C_OBJS:.o=.d)
 
 all: kernel.elf os.iso
 
 multiboot_header.o: multiboot_header.asm
-	nasm -f elf multiboot_header.asm -o multiboot_header.o
+	$(NASM) -f elf $< -o $@
 
 kernel_entry.o: kernel_entry.asm
-	nasm -f elf kernel_entry.asm -o kernel_entry.o
+	$(NASM) -f elf $< -o $@
 
-kernel.o: kernel.c
-	gcc $(CFLAGS) -c kernel.c -o kernel.o
+kernel.o: kernel.c disk.h string.h graphics.h acpi.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(DEPFLAGS) -c $< -o $@
 
-graphics.o: graphics.c
-	gcc $(CFLAGS) -c graphics.c -o graphics.o
+graphics.o: graphics.c graphics.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(DEPFLAGS) -c $< -o $@
 
-disk.o: disk.c
-	gcc $(CFLAGS) -c disk.c -o disk.o
+disk.o: disk.c disk.h third_party/fatfs/ff.h third_party/fatfs/ffconf.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(DEPFLAGS) -c $< -o $@
 
-string.o: string.c
-	gcc $(CFLAGS) -c string.c -o string.o
+diskio.o: diskio.c disk.h third_party/fatfs/ff.h third_party/fatfs/diskio.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(DEPFLAGS) -c $< -o $@
 
-acpi.o: acpi.c
-	gcc $(CFLAGS) -c acpi.c -o acpi.o
+ff.o: third_party/fatfs/ff.c third_party/fatfs/ff.h third_party/fatfs/ffconf.h third_party/fatfs/diskio.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(DEPFLAGS) -c $< -o $@
+
+ffunicode.o: third_party/fatfs/ffunicode.c third_party/fatfs/ff.h third_party/fatfs/ffconf.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(DEPFLAGS) -c $< -o $@
+
+string.o: string.c string.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(DEPFLAGS) -c $< -o $@
+
+acpi.o: acpi.c acpi.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(DEPFLAGS) -c $< -o $@
 
 kernel.elf: $(OBJS) link.ld
-	ld $(LDFLAGS) $(OBJS) -o kernel.elf
+	$(LD) $(LDFLAGS) $(OBJS) -o $@
 
 os.iso: kernel.elf grub/grub.cfg
 	mkdir -p isodir/boot/grub
 	cp kernel.elf isodir/boot/kernel.elf
 	cp grub/grub.cfg isodir/boot/grub/grub.cfg
-	grub-mkrescue -o os.iso isodir
+	$(GRUB_MKRESCUE) -o $@ isodir
 
 clean:
-	rm -rf *.o *.elf isodir os.iso disk.img
+	rm -f $(OBJS) $(DEPS) kernel.elf os.iso
+	rm -rf isodir
 
-run:
-	qemu-system-x86_64 -cdrom os.iso -boot d -drive file=disk.img,format=raw
+rebuild: clean
+	$(MAKE) all
+
+check: kernel.elf
+	grub-file --is-x86-multiboot2 kernel.elf
+
+run: os.iso disk.img
+	$(QEMU) -cdrom os.iso -boot d -drive file=disk.img,format=raw
 
 
 disk.img:
@@ -59,3 +85,7 @@ disk.img:
 	sudo losetup -d $$LOOP
 
 	@echo "Done."
+
+-include $(DEPS)
+
+.PHONY: all clean rebuild check run
